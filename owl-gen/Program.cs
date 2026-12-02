@@ -102,6 +102,9 @@ public static class OwlGen
     var findings = new DocFindings();
     var assemblies = new List<ApiAssembly>();
 
+    // The first project's references bind the overlays' signatures; see AvailabilityOverlay.Load.
+    IEnumerable<MetadataReference>? overlayReferences = null;
+
     foreach (string project in projects)
     {
       string name = Path.GetFileNameWithoutExtension(project);
@@ -121,6 +124,7 @@ public static class OwlGen
       log.WriteLine($"  {inputs.Compile.Count} source files, {inputs.References.Count} references");
 
       Compilation compilation = CompilationBuilder.Build(inputs, log);
+      overlayReferences ??= compilation.References;
 
       // Declaration diagnostics rather than all of them, for two reasons. What the model is built
       // from is the declared surface - types, signatures, base types - so a declaration error is
@@ -165,7 +169,33 @@ public static class OwlGen
       return 1;
     }
 
-    var site = new ApiIndexSite { Name = options.SiteName };
+    foreach ((string name, string path) in options.Available)
+    {
+      log.WriteLine($"[available: {name}]");
+      AvailabilityOverlay overlay = AvailabilityOverlay.Load(name, path, overlayReferences ?? []);
+      List<string> unmatched = overlay.Apply(assemblies);
+      int types = assemblies.Sum(a => a.Types.Count(t => t.AvailableIn?.Contains(name) == true));
+      int members = assemblies.Sum(a => a.Types.Sum(t => t.Members.Count(m => m.AvailableIn?.Contains(name) == true)));
+      log.WriteLine($"  {overlay.DocIds.Count} ids in {Path.GetFileName(path)}; marks {types} types, {members} members");
+
+      if (unmatched.Count > 0)
+      {
+        // A subset should match entirely, so these are the two libraries' sources drifting apart.
+        log.WriteLine($"  warning  {unmatched.Count} id(s) not in the documented set, first {Math.Min(unmatched.Count, 20)}:");
+        foreach (string id in unmatched.Take(options.Verbose ? unmatched.Count : 20))
+        {
+          log.WriteLine("    " + id);
+        }
+      }
+
+      log.WriteLine();
+    }
+
+    var site = new ApiIndexSite
+    {
+      Name = options.SiteName,
+      Available = options.Available.Count > 0 ? options.Available.Select(a => a.Name).ToList() : null,
+    };
 
     log.WriteLine($"writing {options.OutputDirectory}");
     JsonEmitter.Write(options.OutputDirectory, assemblies, site, log);
@@ -304,6 +334,12 @@ sealed class CommandLineOptions
   /// </remarks>
   public bool NoBuildRefs { get; private set; }
 
+  /// <summary>
+  /// Other libraries' assemblies, by display name, whose surface the documented types and members
+  /// are marked against. See <see cref="AvailabilityOverlay"/>.
+  /// </summary>
+  public List<(string Name, string Path)> Available { get; } = [];
+
   /// <summary>Report undocumented public API and unresolved crefs.</summary>
   public bool Verify { get; private set; }
 
@@ -380,6 +416,10 @@ sealed class CommandLineOptions
 
         case "--verify":
           options.Verify = true;
+          break;
+
+        case "--available":
+          options.Available.Add(AvailabilityOverlay.ParseArgument(Next(args, ref i, arg)));
           break;
 
         case "-v":

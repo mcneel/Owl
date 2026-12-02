@@ -57,6 +57,12 @@ sealed class ApiIndexSite
 {
   /// <summary>Site name, shown in the header and every page title.</summary>
   public string? Name { get; set; }
+
+  /// <summary>
+  /// Names of the --available overlays, in the order given, so the site knows which
+  /// filters to offer before it reads a single type.
+  /// </summary>
+  public List<string>? Available { get; set; }
 }
 
 /// <summary>One documented assembly, as summarized in index.json.</summary>

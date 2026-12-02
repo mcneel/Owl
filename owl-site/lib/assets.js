@@ -198,7 +198,7 @@ body > header .site-name { white-space: nowrap; overflow: hidden; text-overflow:
 /* One height for the whole header row. Set here rather than left to each control's own padding,
    because a select, an input and a button each size themselves differently. Vertical padding is
    dropped in favour of centring, so the height is exactly what it says. */
-#build-filter, #asm-filter, #search, #version-filter, #version-current, #whatsnew-link, #theme-switch, #sidebar-toggle { height: 30px; }
+#available-filter, #build-filter, #asm-filter, #search, #version-filter, #version-current, #whatsnew-link, #theme-switch, #sidebar-toggle { height: 30px; }
 
 /* ---- Sidebar toggle ----
    The theme toggle's face, before the title and against the column it shows and hides. */
@@ -274,14 +274,14 @@ form.nav-search.index-loading::after { content: ''; position: absolute; right: 0
 /* ---- Header selects ---- */
 /* appearance:none drops the platform arrow so both selects can carry the same chevron; the popup
    itself is still drawn by the OS, which is the one part a <select> cannot be styled into. */
-#build-filter, #asm-filter, #version-filter { appearance: none; -webkit-appearance: none; border: none; border-radius: 4px; padding: 0 1.5rem 0 0.65rem; font-size: 0.82rem; font-weight: 500; cursor: pointer; outline: none; flex-shrink: 0; background-color: var(--accent); color: #ffffff; background-image: var(--nav-chevron); background-repeat: no-repeat; background-position: right 0.4rem center; background-size: 0.75rem; }
+#available-filter, #build-filter, #asm-filter, #version-filter { appearance: none; -webkit-appearance: none; border: none; border-radius: 4px; padding: 0 1.5rem 0 0.65rem; font-size: 0.82rem; font-weight: 500; cursor: pointer; outline: none; flex-shrink: 0; background-color: var(--accent); color: #ffffff; background-image: var(--nav-chevron); background-repeat: no-repeat; background-position: right 0.4rem center; background-size: 0.75rem; }
 #asm-filter { max-width: 18rem; }
 #build-filter { max-width: 18rem; }
-#build-filter:hover, #asm-filter:hover, #version-filter:hover { filter: brightness(1.1); }
+#available-filter:hover, #build-filter:hover, #asm-filter:hover, #version-filter:hover { filter: brightness(1.1); }
 /* Any version but the newest wears the warning's orange, so a reader never forgets they chose an older one. */
 #version-filter.older { background-color: var(--note-obsolete); }
 /* The popup is an OS menu, so its options need colours that do not assume the dark bar. */
-#build-filter option, #asm-filter option, #version-filter option { background: var(--bg2); color: var(--text); }
+#available-filter option, #build-filter option, #asm-filter option, #version-filter option { background: var(--bg2); color: var(--text); }
 /* A build without this page, listed so the reader knows it exists. */
 #build-filter option:disabled { color: var(--text3); }
 /* A site offering one version says so here instead. The same face as the select it stands in for,
@@ -802,6 +802,10 @@ a.chip:hover { color: var(--flash); }
 .chip-added { color: var(--oc-green-6); }
 .inherited-from .chip-deprecated { margin-bottom: 0.15rem; }
 .asm-name ~ .chip-since, .chip-action ~ .chip-since, .chip-refs ~ .chip-since { margin-left: 0; }
+/* Which --available overlays have this API: ahead of the since chip, pushed right like it. */
+.chip-avail { margin-left: auto; flex-shrink: 0; color: var(--accent); background: transparent; border: 1px solid var(--accent); padding: 0 0.45rem; }
+.chip-avail ~ .chip-since { margin-left: 0; }
+.chip-refs ~ .chip-avail, .chip-action ~ .chip-avail, .asm-name ~ .chip-avail { margin-left: 0; }
 /* Where a type is used, at the end of its title row ahead of the version it arrived in. */
 .chip-refs { margin-left: auto; flex-shrink: 0; padding-top: 0.18rem; padding-bottom: 0.18rem; }
 #refs .ns-heading { margin: 1.5rem 0 0.25rem; }
@@ -1407,7 +1411,23 @@ const JS = `
     return next;
   }
 
+  // ---- Available in ----
+  // The choice is put on <html> before first paint (see lib/layout.js), where the stylesheet hides
+  // what it leaves out. Here it also counts as being outside the version, so every pass that hides
+  // an empty section or tree group sees those rows as gone, the way it sees a later version's.
+  var AVAIL_PARAM = 'in';
+  var AVAIL_KEY = 'docs-available-in';
+  var availSelect = document.getElementById('available-filter');
+  var activeAvail = '';
+  if (availSelect) {
+    availSelect.value = document.documentElement.getAttribute('data-avail') || '';
+    if (availSelect.selectedIndex < 0) availSelect.selectedIndex = 0;
+    activeAvail = availSelect.value;
+  }
+  if (!activeAvail) document.documentElement.removeAttribute('data-avail');
+
   function withinVersion(el) {
+    if (activeAvail && el.classList && el.classList.contains('na-' + activeAvail)) return false;
     var since = el.getAttribute('data-since');
     if (!since || !activeVersion) return true;
     var until = nextListed(activeVersion);
@@ -1498,13 +1518,20 @@ const JS = `
     // filters this list and redraws in one write, rather than walking thousands of rows on the page.
     var entries = [];
 
+    // What the Available in picker leaves out is not news to its reader.
+    function missing(row, at) {
+      return Boolean(activeAvail) && (' ' + (row[at] || '') + ' ').indexOf(' na-' + activeAvail + ' ') >= 0;
+    }
+
     (asset.types || []).forEach(function (t) {
+      if (missing(t, 6)) return;
       var url = (asset.prefix || '') + t[1] + '/';
       var typeAdded = within(t[3]);
       var typeObsolete = within(t[4]);
       var members = [];
 
       (t[5] || []).forEach(function (m) {
+        if (missing(m, 6)) return;
         // A new type's members arrived with it, and its own row already says so.
         var memberAdded = within(m[4]) && !typeAdded;
         var memberObsolete = within(m[5]);
@@ -2017,7 +2044,7 @@ const JS = `
   function keepParams(url) {
     var u = new URL(url, location.href);
     var here = urlParams();
-    ['plain', 'dark', VERSION_PARAM].forEach(function (k) {
+    ['plain', 'dark', VERSION_PARAM, AVAIL_PARAM].forEach(function (k) {
       if (here.has(k) && !u.searchParams.has(k)) u.searchParams.set(k, here.get(k));
     });
     return u.href;
@@ -2180,9 +2207,33 @@ const JS = `
   // no version menu and a bare url never calls applyFilter on load otherwise. The tree pass runs
   // on every page, not only where the buttons are: the stored choice travels, and so must what
   // the sidebar shows.
-  if (!memberToggles.obsolete || !memberToggles.inherited) {
+  if (!memberToggles.obsolete || !memberToggles.inherited || activeAvail) {
     applyFilter();
     applyTreeFilters();
+  }
+
+  if (availSelect) {
+    availSelect.addEventListener('change', function () {
+      activeAvail = availSelect.value;
+      if (activeAvail) {
+        document.documentElement.setAttribute('data-avail', activeAvail);
+      } else {
+        document.documentElement.removeAttribute('data-avail');
+      }
+      try {
+        localStorage.setItem(AVAIL_KEY, activeAvail);
+      } catch (e) {}
+      setParam(AVAIL_PARAM, activeAvail);
+      applyFilter();
+      applyTreeFilters();
+      // The search's matches were found under the old choice; finding them again is the only way
+      // to narrow or widen them.
+      var box = document.getElementById('search');
+      if (box && box.value) box.dispatchEvent(new Event('input'));
+      // What's New is drawn once from its asset; the address now carries the choice, so drawing it
+      // again is a reload.
+      if (whatsNew) location.reload();
+    });
   }
 
   /**
@@ -2445,9 +2496,10 @@ const JS = `
   // which is every row but the one being read. The mark references the sprite already on the page.
   function treeRowHtml(row, prefix, suffix) {
     var since = row.length > 3 && row[3] ? ' data-since="' + escapeHtml(row[3]) + '"' : '';
+    var na = row.length > 4 && row[4] ? ' ' + escapeHtml(row[4]) : '';
 
     return (
-      '<div class="tree-type"' + since + '><div class="tree-type-label">' +
+      '<div class="tree-type' + na + '"' + since + '><div class="tree-type-label">' +
       '<span class="tree-arrow-spacer"></span>' +
       '<a class="tree-link" href="' + escapeHtml(prefix + row[1] + '/' + suffix) + '">' +
       '<svg class="kind-icon" aria-hidden="true" focusable="false"><use href="#${ICON_PREFIX}' +
@@ -3289,6 +3341,7 @@ const JS = `
     for (var i = 0; i < index.entries.length; i++) {
       var e = index.entries[i];
       if (scope >= 0 && e[7] !== scope) continue;
+      if (activeAvail && (e[9] & 4)) continue;
       var name = e[0].toLowerCase();
       if (!finalizers && name.charAt(name.lastIndexOf('.') + 1) === '~') continue;
       // With the namespace in front, for a query written fully qualified. See qualifiedName in lib/pages.js.

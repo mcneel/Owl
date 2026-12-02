@@ -155,6 +155,11 @@ sealed class ApiType
   /// <summary>Set when the type carries [Obsolete].</summary>
   public ObsoleteInfo? Obsolete { get; set; }
 
+  /// <summary>
+  /// The --available overlays that also have this type, by name; null when none do.
+  /// </summary>
+  public List<string>? AvailableIn { get; set; }
+
   /// <summary>Where the type is declared.</summary>
   public SourceRef? Source { get; set; }
 
@@ -294,6 +299,11 @@ sealed class ApiMember
 
   /// <summary>Set when the member carries [Obsolete].</summary>
   public ObsoleteInfo? Obsolete { get; set; }
+
+  /// <summary>
+  /// The --available overlays that also have this member, by name; null when none do.
+  /// </summary>
+  public List<string>? AvailableIn { get; set; }
 
   /// <summary>Where the member is declared.</summary>
   public SourceRef? Source { get; set; }

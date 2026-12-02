@@ -692,6 +692,10 @@ class Renderer {
     // Named at generation time and recorded in the model, so serving and exporting do not have to
     // repeat it. A command-line value still wins.
     this.siteName = options.siteName || site.name || DEFAULT_SITE_NAME;
+    // The --available overlays owl-gen marked the model against, e.g. ['rhino3dm']. Each one is a
+    // choice in the header's Available in picker, and every listed API carries a class for each one
+    // it is missing from, so picking one hides by class without the browser reading the model.
+    this.available = site.available || [];
     // Source references are off unless --source-refs names a root to hang them from. The model
     // records where a symbol was declared for every member, and printing all of it uninvited put a
     // file path under each one whether or not the reader had any way to open it.
@@ -814,6 +818,7 @@ class Renderer {
       siteUrl: this.siteUrl,
       homeUrl: this.homeUrl(),
       versions: this.versions,
+      available: this.available,
       buildName: this.build ? this.build.name : '',
       builds: this.build ? this.build.picker(options.canonical) : [],
       ...options,
@@ -868,6 +873,63 @@ class Renderer {
    */
   sinceAttr(docs) {
     return docs && docs.since ? ` data-since="${attr(docs.since)}"` : '';
+  }
+
+  /** The overlays an API is missing from, as the names its na- classes are built from. */
+  missingFrom(item) {
+    const have = (item && item.availableIn) || [];
+    return this.available.filter((name) => !have.includes(name));
+  }
+
+  /**
+   * ' na-<overlay>' for each overlay an API is missing from, which the Available in picker hides,
+   * and ' av-<overlay>' for each one that has it, which the stylesheet marks with an edge accent
+   * while the picker shows everything. Leading space included, so it appends to a class list as it
+   * is; '' on a site with no overlays.
+   */
+  availClass(item) {
+    const missing = this.missingFrom(item);
+    return this.available
+      .map((name) => ` ${missing.includes(name) ? 'na' : 'av'}-${slugify(name)}`)
+      .join('');
+  }
+
+  /**
+   * The library's name, with each overlay's name beside it for the stylesheet to swap in while that
+   * overlay is picked: the assembly page is RhinoCommon's, but under rhino3dm it lists rhino3dm.
+   */
+  availNameHtml(name) {
+    if (this.available.length === 0) return escape(name);
+    return (
+      `<span class="avail-all">${escape(name)}</span>` +
+      this.available.map((o) => `<span class="avail-name av-name-${slugify(o)}">${escape(o)}</span>`).join('')
+    );
+  }
+
+  /** availClass for a namespace: an overlay has it when it has any of its types. */
+  namespaceAvailClass(name) {
+    if (this.available.length === 0) return '';
+    if (!this._namespaceAvail) {
+      this._namespaceAvail = new Map();
+      for (const [, document] of this.model.assemblies) {
+        for (const type of document.types) {
+          const ns = type.namespace || '';
+          const have = this._namespaceAvail.get(ns) || new Set();
+          for (const o of type.availableIn || []) have.add(o);
+          this._namespaceAvail.set(ns, have);
+        }
+      }
+    }
+    return this.availClass({ availableIn: [...(this._namespaceAvail.get(name) || [])] });
+  }
+
+  /** A chip per overlay that has this API, beside the since chip. */
+  availChipHtml(item) {
+    const have = (item && item.availableIn) || [];
+    return have
+      .filter((name) => this.available.includes(name))
+      .map((name) => `<span class="chip chip-avail" title="Available in ${attr(name)}">${escape(name)}</span>`)
+      .join('');
   }
 
   /**
@@ -1437,7 +1499,7 @@ class Renderer {
       : `<span class="member-name">${nameHtml}</span>`;
 
     return (
-      `<div class="member" data-filter="${attr(theme.filterLetter(type.kind))}" ` +
+      `<div class="member${this.availClass(type)}" data-filter="${attr(theme.filterLetter(type.kind))}" ` +
       `data-kind="${attr(type.kind)}"${this.sinceAttr(type.docs)}>` +
       '<div class="member-header">' +
       this.kindIconHtml(type.kind) +
@@ -1612,7 +1674,7 @@ ${this.namespaceListHtml(this.model.sortedNamespaces().map((ns) => ns.name))}`;
     // Authored from docs/api/<AssemblyName>/MAIN.md, with a minimal fallback. A namespace-mode site
     // has no docs directory to put one in, so it is titled and left at that.
     const title = `<div class="page-head">
-           <h1 class="page-title">${escape(assemblyName)}<span class="page-kind">assembly</span></h1>`;
+           <h1 class="page-title">${this.availNameHtml(assemblyName)}<span class="page-kind">assembly</span></h1>`;
 
     let intro;
     if (main) {
@@ -1645,7 +1707,9 @@ ${this.namespaceListHtml(namespaces.map((ns) => ns.name))}
       description,
       canonical: this.routes.assembly(assemblyName),
       markdown: this.baseRoutes.markdown(this.routes.assembly(assemblyName)),
-      breadcrumbs: [{ label: assemblyName, url: this.routes.assembly(assemblyName), icon: 'assembly' }],
+      breadcrumbs: [
+        { label: assemblyName, labelHtml: this.availNameHtml(assemblyName), url: this.routes.assembly(assemblyName), icon: 'assembly' },
+      ],
       body,
       sidebar: this.namespaceMode
         ? this.namespaceTree()
@@ -1671,7 +1735,7 @@ ${this.namespaceListHtml(namespaces.map((ns) => ns.name))}
       .map((name, i) => {
         // Outside the link, since a summary may carry links of its own.
         return (
-          `<li><a href="${attr(this.routes.namespace(name))}">` +
+          `<li${this.available.length ? ` class="${this.namespaceAvailClass(name).trim()}"` : ''}><a href="${attr(this.routes.namespace(name))}">` +
           icons.iconHtml('namespace') +
           `${escape(name || '(global)')}</a>` +
           (described ? `<div class="ns-summary">${summaries[i]}</div>` : '') +
@@ -1738,7 +1802,7 @@ ${docs && docs.remarks ? `<section class="ns-section"><h2 class="ns-heading">Rem
       // several, and a trail cannot open with all of them.
       breadcrumbs: [
         ...(assemblies.length === 1
-          ? [{ label: assemblies[0], url: this.routes.assembly(assemblies[0]), icon: 'assembly' }]
+          ? [{ label: assemblies[0], labelHtml: this.availNameHtml(assemblies[0]), url: this.routes.assembly(assemblies[0]), icon: 'assembly' }]
           : []),
         { label, url: this.routes.namespace(namespaceName), icon: 'namespace' },
       ],
@@ -1806,7 +1870,7 @@ ${
       canonical: this.routes.category(assemblyName, categoryName),
       markdown: this.baseRoutes.markdown(this.routes.category(assemblyName, categoryName)),
       breadcrumbs: [
-        { label: assemblyName, url: this.routes.assembly(assemblyName), icon: 'assembly' },
+        { label: assemblyName, labelHtml: this.availNameHtml(assemblyName), url: this.routes.assembly(assemblyName), icon: 'assembly' },
         // 'Overview' keeps the trail's endpoint from reading as a type named after its category.
         { label: `${categoryName} Overview`, url: this.routes.category(assemblyName, categoryName) },
       ],
@@ -1936,7 +2000,7 @@ ${prose.length > 0 ? `<div class="summary">${docnodes.render(prose, this.docCont
       canonical: this.baseRoutes.example(type.slug, member.anchor),
       markdown: this.baseRoutes.markdown(this.baseRoutes.example(type.slug, member.anchor)),
       breadcrumbs: [
-        { label: assembly, url: this.routes.assembly(assembly), icon: 'assembly' },
+        { label: assembly, labelHtml: this.availNameHtml(assembly), url: this.routes.assembly(assembly), icon: 'assembly' },
         ...(type.namespace
           ? [{ label: type.namespace, url: this.routes.namespace(type.namespace), icon: 'namespace' }]
           : []),
@@ -2062,7 +2126,7 @@ ${prose.length > 0 ? `<div class="summary">${docnodes.render(prose, this.docCont
 <article>
 <div class="page-head sticky-head">
   <div class="page-head-brief">
-    <div class="page-title-row">${derived ? derived.toggle : ''}<h1 class="page-title">${this.kindIconHtml(type.kind)}${escape(type.name)}</h1>${this.inheritanceChainHtml(type)}${this.referencesChipHtml(type)}${this.sinceChipHtml(type.docs)}</div>
+    <div class="page-title-row">${derived ? derived.toggle : ''}<h1 class="page-title">${this.kindIconHtml(type.kind)}${escape(type.name)}</h1>${this.inheritanceChainHtml(type)}${this.referencesChipHtml(type)}${this.availChipHtml(type)}${this.sinceChipHtml(type.docs)}</div>
     ${derived ? derived.tree : ''}
     ${this.declarationHtml(type.attributes, this.declarationOf(type), assembly)}
     ${
@@ -2100,7 +2164,7 @@ ${
       : truncate(this.summaryText(type.docs)) ||
         truncate(`${type.fullName} ${type.kind} in ${assembly}. ${this.siteName} reference.`);
 
-    const breadcrumbs = [{ label: assembly, url: this.routes.assembly(assembly), icon: 'assembly' }];
+    const breadcrumbs = [{ label: assembly, labelHtml: this.availNameHtml(assembly), url: this.routes.assembly(assembly), icon: 'assembly' }];
     if (type.namespace) {
       breadcrumbs.push({ label: type.namespace, url: this.routes.namespace(type.namespace), icon: 'namespace' });
     }
@@ -2686,7 +2750,7 @@ ${
     const rows = members
       .map((member) => {
         return (
-          `<tr id="${attr(member.anchor)}" data-filter="${attr(theme.memberFilterKey(member.kind))}" ` +
+          `<tr id="${attr(member.anchor)}"${this.available.length ? ` class="${this.availClass(member).trim()}"` : ''} data-filter="${attr(theme.memberFilterKey(member.kind))}" ` +
           `data-kind="${attr(member.kind)}"${this.sinceAttr(member.docs)}>` +
           this.operationCells(member) +
           `<td class="op-types">${this.typeRefHtml(member.returnType)}</td>` +
@@ -2743,7 +2807,7 @@ ${
     const rows = members
       .map(
         (member) =>
-          `<tr id="${attr(member.anchor)}" data-filter="${attr(theme.memberFilterKey(member.kind))}" ` +
+          `<tr id="${attr(member.anchor)}"${this.available.length ? ` class="${this.availClass(member).trim()}"` : ''} data-filter="${attr(theme.memberFilterKey(member.kind))}" ` +
           `data-kind="${attr(member.kind)}"${this.sinceAttr(member.docs)}>` +
           // The mark before the name, as every other member list on the site writes one: the tree
           // no longer carries these rows, so the table is where a reader meets them and it should
@@ -2911,7 +2975,7 @@ ${
       // The provenance reads as two stacked lines, 'inherited from' over the type it names, each
       // line in a span of its own so a long name wraps within the segment's width.
       return (
-        `<div class="member inherited${member.obsolete ? ' obsolete' : ''}" ` +
+        `<div class="member inherited${member.obsolete ? ' obsolete' : ''}${this.availClass(member)}" ` +
         // The id is what the tree's row lands on; the reader-facing link still leads away, through
         // the provenance segment, to where the member is documented.
         `id="${attr(member.anchor)}" ` +
@@ -2935,7 +2999,7 @@ ${
     }
 
     return (
-      `<div class="member${explicit ? ' explicit-impl' : ''}${member.obsolete ? ' obsolete' : ''}" ` +
+      `<div class="member${explicit ? ' explicit-impl' : ''}${member.obsolete ? ' obsolete' : ''}${this.availClass(member)}" ` +
       `id="${attr(member.anchor)}" ` +
       `data-filter="${attr(filterKey)}" data-kind="${attr(member.kind)}"` +
       `${this.sinceAttr(member.docs)}>` +
@@ -2997,7 +3061,7 @@ ${
           `<a class="tree-child-link${source ? ' tree-child-inherited' : ''}` +
           // Marked so the Obsolete toggle can take the row with the card: a tree that still lists
           // what the page no longer shows is a link to nowhere.
-          `${m.obsolete ? ' tree-child-obsolete' : ''}" ` +
+          `${m.obsolete ? ' tree-child-obsolete' : ''}${this.availClass(m)}" ` +
           `href="${attr(href)}"${this.sinceAttr(m.docs)} title="${attr(title)}">` +
           this.kindIconHtml(m.kind) +
           // Outlined rather than filled, and after the kind rather than instead of it: this is a
@@ -3125,7 +3189,7 @@ ${
       : '<span class="tree-arrow-spacer"></span>';
 
     return (
-      `<div class="tree-type"${this.sinceAttr(type.docs)}>` +
+      `<div class="tree-type${this.availClass(type)}"${this.sinceAttr(type.docs)}>` +
       '<div class="tree-type-label">' +
       arrow +
       `<a class="tree-link${active ? ' active' : ''}" href="${attr(this.routes.type(type.slug))}">` +
@@ -3421,7 +3485,9 @@ ${
   /** One type as the tree asset carries it. Mirrors treeTypeRow, which draws the same row here. */
   treeAssetRow(type) {
     const row = [type.name, type.slug, theme.kindIcon(type.kind)];
-    if (type.docs && type.docs.since) row.push(type.docs.since);
+    const na = this.availClass(type).trim();
+    if ((type.docs && type.docs.since) || na) row.push((type.docs && type.docs.since) || '');
+    if (na) row.push(na);
     return row;
   }
 
@@ -3673,6 +3739,7 @@ ${
           // position of the match means, and a type whose name is the query should read as a match at
           // the start of its row rather than one twenty characters in behind its namespace.
           haystack: `${type.name} ${type.fullName} ${type.category || ''} ${summary}`.toLowerCase(),
+          missing: this.missingFrom(type).length > 0,
         });
 
         for (const member of type.members) {
@@ -3705,6 +3772,7 @@ ${
             // type is one row now, and a member earns its own by what it is called, what it takes
             // and what it says. A dotted query is the exception - see searchIndexEntries.
             haystack: `${member.name} ${member.signature} ${memberSummary}`.toLowerCase(),
+            missing: this.missingFrom(member).length > 0,
           });
         }
       }
@@ -3769,7 +3837,8 @@ ${
           theme.kindIcon(r.kind),
         ];
 
-        const flags = (r.isStatic ? 1 : 0) | (r.declarationSearched ? 0 : 2);
+        // 4: missing from the overlay. Prototype: one overlay, so one bit says it.
+        const flags = (r.isStatic ? 1 : 0) | (r.declarationSearched ? 0 : 2) | (r.missing ? 4 : 0);
         if (flags) entry.push(flags);
         return entry;
       }),
@@ -3912,10 +3981,17 @@ ${
   /**
    * Every type and member carrying a &lt;since&gt; or &lt;deprecated&gt;, for the page to pick a
    * range out of. Rows are positional, as the tree asset's are:
-   *   type    [fullName, slug, icon, since, deprecated, members]
-   *   member  [name, parameters or null, anchor, icon, since, deprecated]
+   *   type    [fullName, slug, icon, since, deprecated, members, na]
+   *   member  [name, parameters or null, anchor, icon, since, deprecated, na]
+   * na is availClass's na- classes, there only on a site with --available overlays.
    * Parameters are there for the callables, whose overloads would otherwise read the same.
    */
+  /** The na slot of a What's New row: nothing without overlays, so their rows stay as they were. */
+  whatsNewAvail(item) {
+    if (this.available.length === 0) return [];
+    return [this.missingFrom(item).map((name) => `na-${slugify(name)}`).join(' ')];
+  }
+
   whatsNewAsset() {
     const tagged = (docs) => Boolean(docs && (docs.since || docs.deprecated));
     const rows = [];
@@ -3930,12 +4006,16 @@ ${
         theme.kindIcon(m.kind),
         m.docs.since || '',
         m.docs.deprecated || '',
+        ...this.whatsNewAvail(m),
       ]);
 
       if (!tagged(type.docs) && members.length === 0) continue;
 
       const docs = type.docs || {};
-      rows.push([type.fullName, type.slug, theme.kindIcon(type.kind), docs.since || '', docs.deprecated || '', members]);
+      rows.push([
+        type.fullName, type.slug, theme.kindIcon(type.kind), docs.since || '', docs.deprecated || '', members,
+        ...this.whatsNewAvail(type),
+      ]);
     }
 
     rows.sort((a, b) => a[0].localeCompare(b[0]));

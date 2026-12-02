@@ -1183,9 +1183,9 @@ describe('?plain, ?dark and ?version', () => {
   test('navigations the page script makes keep the same parameters as links', () => {
     const js = make().site.asset('app.js').body;
     const head = scripts.find((script) => script.includes("'version'"));
-    assert.match(head, /\['plain','dark','version'\]/);
+    assert.match(head, /\['plain','dark','version','in'\]/);
     assert.match(js, /VERSION_PARAM = 'version'/);
-    assert.match(js, /\['plain', 'dark', VERSION_PARAM\]/);
+    assert.match(js, /\['plain', 'dark', VERSION_PARAM, AVAIL_PARAM\]/);
   });
 
   test('the picked version is not remembered between visits', () => {

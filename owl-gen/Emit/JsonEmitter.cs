@@ -137,7 +137,7 @@ static class JsonEmitter
   {
     var index = new ApiIndex
     {
-      Site = site.Name is null ? null : site,
+      Site = site.Name is null && site.Available is null ? null : site,
     };
 
     foreach (ApiAssembly api in apis)

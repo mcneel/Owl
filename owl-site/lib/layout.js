@@ -57,6 +57,7 @@ function fullTitle(title, siteName) {
  *   currentAssembly  which of them this page belongs to, or '' for the whole API
  *   assemblyUrl  where choosing an assembly goes, when it is not that assembly's page
  *   versions     versions for the header's API version picker, newest first; none draws no picker
+ *   available    --available overlay names for the header's Available in picker; none draws no picker
  *   builds       [{name, url, current, missing}] for the header's build picker; none draws no picker
  *   buildName    the build this page belongs to, added to the title so each build's pages differ
  *   markdown    root-relative url of this page's Markdown copy, or '' for a page with none
@@ -92,6 +93,7 @@ function page(options) {
     currentAssembly = '',
     assemblyUrl = null,
     versions = [],
+    available = [],
     builds = [],
     buildName = '',
     markdown = '',
@@ -132,6 +134,7 @@ function page(options) {
   // Ride with the search box unless the site header gives them a place of their own.
   const pickers = `  ${assemblySelector(assemblies, currentAssembly, routes, assemblyUrl)}
   ${buildSelector(builds)}
+  ${availableSelector(available, siteName)}
   ${versionSelector(versions)}
   ${whatsNewLink(versions, routes)}
 `;
@@ -211,7 +214,10 @@ ${favicon ? `<link rel="icon" type="${attr(favicon.type)}" href="${attr(favicon.
 <link rel="sitemap" type="application/xml" href="${attr(routes.sitemap())}">
 ${markdown ? `<link rel="alternate" type="text/markdown" href="${attr(absolute(markdown))}">` : ''}
 ${structuredData ? `<script type="application/ld+json">${json(structuredData)}</script>` : ''}
-<script>
+${availableStyle(available)}<script>
+/* The Available in choice, before first paint like the theme: ?in= wins, then the remembered one.
+   The rules in availableStyle hide what the choice leaves out, so nothing flashes in and out. */
+(function(){try{var q=new URLSearchParams(location.search);var v=q.get('in');if(v===null)v=localStorage.getItem('docs-available-in')||'';if(v)document.documentElement.setAttribute('data-avail',v);}catch(e){}})();
 /* Applied before first paint, so the appearance the site opens as does not flash the other one.
    The session's store, not the origin's: a toggle holds across the links of one read and is gone by
    the next, so the site opens as the system says every time and no choice outlives the tab.
@@ -230,7 +236,7 @@ ${structuredData ? `<script type="application/ld+json">${json(structuredData)}</
    stays plain and a shared older version stays that version. Read at the click rather than at load,
    since picking a version rewrites the address without leaving the page. Mirrors keepParams in
    lib/assets.js. */
-(function(){try{var K=['plain','dark','version'];var kept=function(){var q=new URLSearchParams(location.search);return K.filter(function(k){return q.has(k);}).map(function(k){return [k,q.get(k)];});};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a||a.target==='_blank')return;var u=new URL(a.href,location.href);if(u.origin!==location.origin)return;kept().forEach(function(p){if(!u.searchParams.has(p[0]))u.searchParams.set(p[0],p[1]);});a.href=u.href;},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'').toLowerCase()!=='get')return;kept().forEach(function(p){if(f.elements[p[0]])return;var i=document.createElement('input');i.type='hidden';i.name=p[0];i.value=p[1];f.appendChild(i);});},true);}catch(e){}})();
+(function(){try{var K=['plain','dark','version','in'];var kept=function(){var q=new URLSearchParams(location.search);return K.filter(function(k){return q.has(k);}).map(function(k){return [k,q.get(k)];});};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a||a.target==='_blank')return;var u=new URL(a.href,location.href);if(u.origin!==location.origin)return;kept().forEach(function(p){if(!u.searchParams.has(p[0]))u.searchParams.set(p[0],p[1]);});a.href=u.href;},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'').toLowerCase()!=='get')return;kept().forEach(function(p){if(f.elements[p[0]])return;var i=document.createElement('input');i.type='hidden';i.name=p[0];i.value=p[1];f.appendChild(i);});},true);}catch(e){}})();
 </script>
 </head>
 <body${bodyClass ? ` class="${attr(bodyClass)}"` : ''}>
@@ -248,7 +254,7 @@ ${
   integrated
     ? ''
     : `<header>
-  ${controls.sidebarToggle}<span class="site-title"><a href="${attr(homeUrl || routes.home())}">${siteLogo(logo, logoDark)}<span class="site-name">${escape(siteName)}</span></a></span>
+  ${controls.sidebarToggle}<span class="site-title"><a href="${attr(homeUrl || routes.home())}">${siteLogo(logo, logoDark)}<span class="site-name">${availableName(available, siteName)}</span></a></span>
 ${controls.search}  ${controls.theme}
 </header>`
 }
@@ -553,6 +559,65 @@ function buildSelector(builds) {
 }
 
 /**
+ * The header's Available in picker: the whole library, named as the site is, or only what one
+ * --available overlay has.
+ * Every page is written whole; picking an overlay hides by the na- classes the page carries, so the
+ * choice is the script's and follows the reader from page to page. Nothing without overlays.
+ */
+function availableStyle(available) {
+  if (!available || available.length === 0) return '';
+  const rules = available
+    .map((name) => slugify(name))
+    .map(
+      (slug) =>
+        // Picked: hide what the overlay lacks, and the Example buttons, which are host code.
+        `html[data-avail="${slug}"] .na-${slug}, html[data-avail="${slug}"] .chip-example { display: none !important; }\n` +
+        // Not picked: a quiet edge on what the overlay has - on cards, enum rows and tree rows.
+        `html:not([data-avail]) .member.av-${slug} { box-shadow: inset 3px 0 0 var(--accent); }\n` +
+        `html:not([data-avail]) tr.av-${slug} > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }\n` +
+        // A type row's label is already sticky, which places the dot; a member row needs relative.
+        `html:not([data-avail]) .tree-child-link.av-${slug} { position: relative; }\n` +
+        `html:not([data-avail]) .tree-child-link.av-${slug}::before, html:not([data-avail]) .tree-type.av-${slug} > .tree-type-label::before ` +
+        `{ content: ''; position: absolute; left: 4px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 50%; background: var(--accent); }\n` +
+        // A member row's padding is wider; the dot sits just ahead of its kind mark.
+        `html:not([data-avail]) .tree-child-link.av-${slug}::before { left: calc(1.75rem - 9px); }`
+    )
+    .join('\n');
+  // The overlay's name stands in for the library's while it is picked; see availNameHtml.
+  const names = available
+    .map((name) => slugify(name))
+    .map((slug) => `html[data-avail="${slug}"] .avail-all { display: none; } html[data-avail="${slug}"] .av-name-${slug} { display: inline; }`)
+    .join('\n');
+  return `<style>\n.avail-name { display: none; }\n${names}\n${rules}\n</style>\n`;
+}
+
+/**
+ * The site's name, with each overlay's name beside it for availableStyle to swap in while that
+ * overlay is picked - the header says which library is being read. Mirrors availNameHtml in
+ * lib/pages.js.
+ */
+function availableName(available, siteName) {
+  if (!available || available.length === 0) return escape(siteName);
+  return (
+    `<span class="avail-all">${escape(siteName)}</span>` +
+    available.map((name) => `<span class="avail-name av-name-${slugify(name)}">${escape(name)}</span>`).join('')
+  );
+}
+
+function availableSelector(available, siteName) {
+  if (!available || available.length === 0) return '';
+
+  const options = [`<option value="">${escape(siteName)}</option>`]
+    .concat(available.map((name) => `<option value="${attr(slugify(name))}">${escape(name)}</option>`))
+    .join('');
+
+  return (
+    '<label class="skip-link" for="available-filter">Available in</label>' +
+    `<select id="available-filter" title="Show only what this library has">${options}</select>`
+  );
+}
+
+/**
  * A version as the site writes it: 'v' and the number, since a bare 9 in the header reads as a
  * count of something rather than as a version.
  *
@@ -625,7 +690,7 @@ function renderBreadcrumbs(breadcrumbs) {
   const items = breadcrumbs
     .map((crumb, i) => {
       const last = i === breadcrumbs.length - 1;
-      const label = (crumb.icon ? icons.iconHtml(crumb.icon) : '') + escape(crumb.label);
+      const label = (crumb.icon ? icons.iconHtml(crumb.icon) : '') + (crumb.labelHtml || escape(crumb.label));
       return last
         ? `<li aria-current="page">${label}</li>`
         : `<li><a href="${attr(crumb.url)}">${label}</a></li>`;
